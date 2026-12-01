@@ -111,7 +111,12 @@ describe("HindsightMetrics.render", () => {
     expect(lines).toContain(`${h}le="0.025"} 1`);
     expect(lines).toContain(`${h}le="0.05"} 2`);
     expect(lines).toContain(`${h}le="0.5"} 3`);
+    expect(lines).toContain(`${h}le="7.5"} 3`);
     expect(lines).toContain(`${h}le="10"} 4`);
+    expect(lines).toContain(`${h}le="12"} 4`);
+    expect(lines).toContain(`${h}le="15"} 4`);
+    expect(lines).toContain(`${h}le="20"} 4`);
+    expect(lines).toContain(`${h}le="30"} 4`);
     expect(lines).toContain(`${h}le="+Inf"} 4`);
     expect(lines).toContain(
       'openclaw_hindsight_recall_duration_seconds_count{agent="dev",bank="dev"} 4',
@@ -328,6 +333,16 @@ describe("recall skip and injection metrics", () => {
     expect(lines).toContain(
       'openclaw_hindsight_recall_injected_chars_count{agent="dev",bank="dev::conv"} 1',
     );
+  });
+
+  it("resolves a 12 s recall timeout between the 10 s and 15 s buckets", () => {
+    const m = new HindsightMetrics();
+    m.recordRecall("dev", "dev", "timeout", 12_000);
+    const lines = sampleLines(m.render());
+    const h = 'openclaw_hindsight_recall_duration_seconds_bucket{agent="dev",bank="dev",';
+    expect(lines).toContain(`${h}le="10"} 0`);
+    expect(lines).toContain(`${h}le="12"} 1`);
+    expect(lines).toContain(`${h}le="15"} 1`);
   });
 
   it("keeps the latency histogram in seconds", () => {

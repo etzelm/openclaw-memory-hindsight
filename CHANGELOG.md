@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.1 (2026-12-01)
+
+### Changed
+
+- The recall latency histogram gains 7.5, 12, 15 and 20 second buckets, so p95 is readable around
+  `recallTimeoutMs`. Metric names and labels are unchanged, so existing dashboards and alerts keep
+  working (!105).
+
 ## 0.11.0 (2026-11-27)
 
 ### Upgrade notes

@@ -13,8 +13,10 @@ import { normalizeAgentIdStrict } from "openclaw/plugin-sdk/routing";
 
 export const METRICS_ROUTE_PATH = "/plugins/hindsight-native/metrics";
 const PREFIX = "openclaw_hindsight_";
-// Seconds. Recall times out at 10 s, retain at 30 s.
-export const LATENCY_BUCKETS = [0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30] as const;
+// Seconds. Auto-recall times out at recallTimeoutMs (default 10 s, often raised to 12 s), retain at 30 s; 7.5-20 keep p95 readable around the timeout.
+export const LATENCY_BUCKETS = [
+  0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 7.5, 10, 12, 15, 20, 30,
+] as const;
 // Memories and characters in one injected <hindsight_memories> block.
 export const INJECTED_COUNT_BUCKETS = [1, 2, 3, 5, 8, 10, 15, 20, 30, 50] as const;
 export const INJECTED_CHARS_BUCKETS = [250, 500, 1000, 2000, 4000, 8000, 16000, 32000] as const;
