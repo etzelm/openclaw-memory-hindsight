@@ -48,13 +48,13 @@
     "typebox": "1.4.3"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
-    "@vitest/coverage-v8": "5.1.0",
+    "@types/node": "26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
     "openclaw": "2026.10.10",
-    "oxfmt": "0.76.0",
-    "oxlint": "1.91.0",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
     "typescript": "7.0.2",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "openclaw": ">=2026.10.10"
