@@ -49,7 +49,8 @@
 #   --host-dir DIR           resolve the host into DIR and keep it; reused when the spec matches
 #   --results-root DIR       parent of the results dir (default $WORK_ROOT/hs-live-proof-results)
 #   --results-dest DEST      copy the results dir to DEST with $RESULTS_PUT (default cp -R),
-#                            then delete the local copy
+#                            then delete the local copy; RESULTS_PUT runs through
+#                            scripts/results-put.sh (logged, retried)
 #   --setup-only             stop after the provider self-test; turn checks are SKIP
 #   --keep                   keep scratch state and banks for inspection
 # Environment: HINDSIGHT_URL (loopback with a port, default http://localhost:8888), PORT
@@ -447,7 +448,8 @@ PY
   if [ -n "$RESULTS_DEST" ]; then
     local put_ok=1
     if [ -n "${RESULTS_PUT:-}" ]; then
-      $RESULTS_PUT "$OUT" "$RESULTS_DEST/" >/dev/null 2>&1 || put_ok=0
+      put_log=$("$SCRIPT_DIR/results-put.sh" "$OUT" "$RESULTS_DEST/") || put_ok=0
+      printf '%s\n' "$put_log" | redact
     else
       { mkdir -p "$RESULTS_DEST" && cp -R "$OUT" "$RESULTS_DEST/"; } || put_ok=0
     fi
@@ -531,7 +533,10 @@ cfg = {
   # session tools (sessions_history, sessions_search) read the owner transcript; the
   # computer/nodes tools and the openclaw delegate tool reach the same files another way.
   # All of them bypass the plugin. B2 checks that none of them was offered or used.
-  "tools": {"deny": ["group:fs", "group:runtime", "group:sessions", "group:nodes", "openclaw"]},
+  # group:automation (automations/cron, gateway, plugins, openclaw): a model that schedules a
+  # cron job in turn 1 starts extra owner-session runs during the conversation window (B3) or
+  # stalls turn 1 to its timeout (2026-12-08 main claude-cli, 2026-12-10 latest claude-cli).
+  "tools": {"deny": ["group:fs", "group:runtime", "group:sessions", "group:nodes", "group:automation", "openclaw"]},
   "secrets": {"providers": {"hindsight": {"source": "file", "path": e["TOKF"], "mode": "singleValue"}}},
   "plugins": {"enabled": True, "load": {"paths": [e["L"] + "/probe"]}},
 }
@@ -630,6 +635,7 @@ resolve_plugin() {
       PLUGIN_VERSION=$(tar -xOzf "$spec" package/package.json 2>/dev/null \
         | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version",""))' 2>/dev/null)
       PLUGIN_INSTALL="npm-pack:$spec"
+      tar -xOzf "$spec" package/dist/metrics.js > "$L/plugin-metrics.js" 2>/dev/null || rm -f "$L/plugin-metrics.js"
       if [ -n "$PLUGIN_COMMIT" ]; then PLUGIN_DESC="${PLUGIN_COMMIT:0:10}${PLUGIN_COMMIT#"${PLUGIN_COMMIT%+dirty}"} packed $PLUGIN_VERSION"
       else PLUGIN_DESC="tarball $(basename "$spec")"; fi ;;
     *) PLUGIN_INSTALL=$spec; PLUGIN_DESC=$spec ;;
@@ -993,8 +999,20 @@ PY
 echo "== gateway metrics before turns"
 m0=$(metrics "$L/metrics-0.prom"); mu=$(metrics /dev/null noauth)
 fams=$(cat "$L/metrics-0.prom" 2>/dev/null | grep -c -E '^# TYPE openclaw_hindsight_')
-mok=FAIL; [ "$m0" = 200 ] && [ "$fams" = 10 ] && case "$mu" in 401|403) mok=PASS ;; esac
-row G1 "metrics route on the gateway port" "200 with 10 families; 401/403 without auth" "status=$m0 families=$fams noauth=$mu" "$mok"
+# The families the plugin under test declares (METRIC_FAMILIES in its packed dist/metrics.js),
+# or this checkout's src/metrics.ts for an install spec that is not a tarball. A family the
+# list does not name is fine; a declared one that is missing fails.
+# The route must also carry every family this checkout's docs/metrics.md lists, so a build that
+# drops a family from both its list and the route still fails. This assumes the harness and the
+# plugin come from the same ref (the nightly packs the checkout it runs from); a newer plugin's
+# extra families show as undocumented=, not as a failure.
+fsrc=$L/plugin-metrics.js flabel=dist
+[ -s "$fsrc" ] || { fsrc=$REPO_DIR/src/metrics.ts; flabel=src; }
+fwant=$("$REPO_DIR/scripts/metric-families.sh" "$fsrc" 2>/dev/null | wc -l | tr -d ' ')
+fmiss=$("$REPO_DIR/scripts/metric-families.sh" check "$REPO_DIR/docs/metrics.md" "$fsrc" "$L/metrics-0.prom" 2>&1); frc=$?
+mok=FAIL; [ "$m0" = 200 ] && [ "$frc" = 0 ] && case "$mu" in 401|403) mok=PASS ;; esac
+row G1 "metrics route on the gateway port" "200 with every documented and declared family; 401/403 without auth" \
+  "status=$m0 families=$fams declared=$fwant source=$flabel${fmiss:+ $(echo "$fmiss" | paste -sd' ' -)} noauth=$mu" "$mok"
 sed "s/$BANK/<bank>/g" "$L/metrics-0.prom" > "$OUT/metrics-before.prom" 2>/dev/null
 
 # ---- turns ----------------------------------------------------------------------------------
@@ -1232,13 +1250,18 @@ else:
     row(*T["R1"][:3], f"exits={exits.get('turn1')},{exits.get('turn2')}; provider={seen}",
         exits.get("turn1") == "0" and exits.get("turn2") == "0" and prov_ok)
 
+    # The host starts agent_end handlers without awaiting them and releases the run's audience in
+    # the attempt's finally, so agent_end can see it current or already released (the plugin
+    # retains without the guard for this reason, src/index.ts). Every other hook must be current.
+    guard_ok = lambda h: h["guard"] == "current" or (
+        h["hook"] == "agent_end" and h["guard"] == "threw: memory audience was released by its owner")
     # agent_end can fire after the CLI command returns, so the owner window runs to conv_start.
     # Only the owner session's hooks: other sessions (main-session or heartbeat turns) can run
     # in the same window and are not owner turns.
     oh = [h for h in hooks if win("turn1_start", "conv_start")(h) and h.get("session") == e["OWNER_KEY"]]
     kinds = sorted({f"{h['hook']}={h['audienceKind']}/{h['guard'].split(':')[0]}" for h in oh})
     row(*T["A1"][:3], f"{len(oh)} hooks {kinds}",
-        len(oh) >= 4 and all(h["audienceKind"] == "owner-private" and h["guard"] == "current" for h in oh))
+        len(oh) >= 4 and all(h["audienceKind"] == "owner-private" and guard_ok(h) for h in oh))
     m = re.findall(r"retained (\d+) messages \(owner-private\)", glog)
     row(*T["A2"][:3],
         f"log lines={len(m)}; owner docs={len(owner_docs)}, with code={sum(CODE in (d.get('original_text') or '') for d in owner_docs)}",
@@ -1261,7 +1284,7 @@ else:
     other = [h for h in cw if h.get("session") != e["CONV_KEY"]]
     # Keep the literal None/absent text first: compat-matrix.sh matches it in this column.
     row(*T["B1"][:3], f"{sorted({lab(h) for h in ch})}; other sessions: {len(other)} hooks {sorted({lab(h) for h in other})}",
-        bool(ch) and all(h["audienceKind"] == "conversation" and h["guard"] == "current" for h in ch))
+        bool(ch) and all(h["audienceKind"] == "conversation" and guard_ok(h) for h in ch))
     hist = read("conv.history")
     # The chat.send session must search successfully. A code hit from any session's conversation
     # audience is still a leak, so the leak test is not scoped.
@@ -1273,7 +1296,8 @@ else:
     # back, and B2 must say so instead of reading like a plugin leak.
     BYPASS = {"ls", "read", "write", "edit", "apply_patch", "exec", "bash", "process", "code_execution",
               "sessions_history", "sessions_search", "sessions_list", "sessions_send", "sessions_spawn",
-              "conversations_list", "conversations_send", "conversations_turn", "computer", "nodes", "openclaw"}
+              "conversations_list", "conversations_send", "conversations_turn", "computer", "nodes", "openclaw",
+              "automations", "cron"}
     def offered(text):
         # None when no tool report is found: B2 must not read that as "deny took effect".
         dec, found, names = json.JSONDecoder(), False, set()

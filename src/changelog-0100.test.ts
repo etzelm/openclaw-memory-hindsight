@@ -8,6 +8,9 @@ const part = (name: string) => section.split(`### ${name}\n`)[1]?.split(/^### /m
 const oneLine = (text: string) => text.replace(/\s+/g, " ");
 
 /** The config keys 0.9.0 shipped (its openclaw.plugin.json). */
+// Keys added by later releases; 0.10.0 itself added none.
+const KEYS_ADDED_AFTER_0100 = ["recallSkipNonUserTurns", "recallTrace"];
+
 const KEYS_090 = [
   "hindsightApiUrl",
   "hindsightApiToken",
@@ -64,7 +67,10 @@ describe("CHANGELOG 0.10.0 (release prep)", () => {
   // 0.10.0 adds no config key. If one is added before the tag, this fails until the upgrade
   // notes name it with its default (and this list moves to the new key set).
   it("adds no config key over 0.9.0, and the upgrade notes say so", () => {
-    expect([...CONFIG_KEYS].toSorted()).toEqual([...KEYS_090].toSorted());
+    const later = new Set<string>(KEYS_ADDED_AFTER_0100);
+    expect([...CONFIG_KEYS].filter((key) => !later.has(key)).toSorted()).toEqual(
+      [...KEYS_090].toSorted(),
+    );
     const notes = oneLine(part("Upgrade notes"));
     expect(notes).toContain("No new config keys");
     expect(notes).toContain("no changed defaults");

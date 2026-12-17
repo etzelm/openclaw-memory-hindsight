@@ -58,7 +58,7 @@ scripts:
   script:
     - apk add --no-cache bash git python3
     - chown -R node:node "$CI_PROJECT_DIR"
-    - su node -s /bin/sh -c 'bash -n scripts/*.sh && bash scripts/compat-nightly.test.sh && bash scripts/compat-matrix.sh --self-test && bash scripts/recall-ab.test.sh'
+    - su node -s /bin/sh -c 'bash -n scripts/*.sh && bash scripts/compat-nightly.test.sh && bash scripts/compat-matrix.sh --self-test && bash scripts/recall-ab.test.sh && bash scripts/metric-families.test.sh && bash scripts/results-put.test.sh'
 
 # The plugin against the latest OpenClaw release (the check job covers the floor host, the
 # devDependency). Installs openclaw@latest into a scratch dir; scripts/host-types.sh.

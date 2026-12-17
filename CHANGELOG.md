@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.12.0 (2026-12-16)
+
+### Upgrade notes
+
+- Nothing changes until you opt in. The new key `recallSkipNonUserTurns` defaults to `false`, so
+  auto-recall runs on every turn exactly as in 0.11.x. No key was removed or deprecated, and the
+  host floor stays at 2026.10.10.
+- With `recallSkipNonUserTurns: true` the plugin skips auto-recall on cron and heartbeat turns and on
+  turns whose `inputProvenance.kind` is `internal_system` or `inter_session` (cron payloads, exec
+  wakes, goal resumes, subagent completion relays, `sessions_send`). A spawned session's opening
+  brief and turns without provenance still recall, and the `hindsight_*` tools stay available.
+- With `recallEarlyStart` also on, the plugin can still send the early recall request on
+  `message_received` for a turn that `before_prompt_build` then skips as `non_user`. That request
+  still reaches Hindsight, and its result is dropped unused.
+- Skipped turns count as `recall_skipped_total{reason="non_user"}`, a new label value. Dashboards
+  or alerts that sum `recall_skipped_total` without a `reason` filter will include it.
+- The skip reads only the typed fields the host passes to plugin hooks: `trigger` (OpenClaw
+  2026.4.23 and later) and `inputProvenance` (2026.9.4 and later, openclaw/openclaw#143903). Every
+  supported host (2026.10.10 and later) passes both. A host path that leaves `inputProvenance`
+  unset never skips those turns; they recall as before.
+- `recallTrace` defaults to `off`, so injected blocks are byte-identical to 0.11.x and nothing new
+  is written to disk. `record` writes `<state dir>/hindsight-native/recall-trace.jsonl` (session
+  keys, run ids, agent ids, unit ids and scores, never memory text; at most 16 MiB with its `.1`
+  file). The file is created with mode 600 in a directory set to mode 700.
+  `visible` also changes what the model sees: each memory line gains about 14 characters. Delete
+  the file to drop the trace; setting `off` stops new lines but keeps the old ones.
+
+### Added
+
+- `recallSkipNonUserTurns` (default `false`) skips auto-recall on turns the host marks as not typed
+  by a person: trigger `cron` or `heartbeat`, or `inputProvenance.kind` `internal_system` or
+  `inter_session` (subagent completion relays, `sessions_send`). A spawned session's opening brief
+  (`sourceTool` `sessions_spawn` or `sessions_create`) and turns without provenance still recall.
+  Skips count as `recall_skipped_total{reason="non_user"}`, a new reason that is zero-seeded like
+  the others (docs/configuration.md). On a 40-turn audit sample it skips 21 turns (cron,
+  reseeded cron wakes, subagent and `sessions_send` relays) that carried 179 of 351 injected
+  memories, 2 of them used; the 15 typed turns and 4 subagent first tasks still recall.
+  With the seventh skip reason, `recall_skipped_total` holds at most 127 label sets on the
+  `api.metrics` path (120 plus one folded `other` per reason), still under the host cap of 128.
+- `recallTrace` (default `off`) traces each auto-recall injection to Hindsight memory units.
+  `record` appends one JSON line per injected block to
+  `<state dir>/hindsight-native/recall-trace.jsonl` (session key, run id, agent id, the block's
+  time and SHA-256, bank, source, and per memory its rank, unit id, type and score; never memory text),
+  rotated at 8 MiB to one `.1` file. `visible` also ends each memory line in the block with
+  `[id:<first 8 characters>]`, about 14 characters per memory. With `off` the block is unchanged
+  and nothing is written. No new metric. Choices and evidence: docs/configuration.md.
+- `recallTrace` checks server values before writing them: a `type` outside `world`,
+  `experience` and `observation` is written as `other`, and an `id` longer than 64 characters or
+  with characters other than letters, digits, `-`, `_` and `:` is written as `null`, counted in
+  the record's `droppedIds` and not shown as `[id:...]` in `visible` mode. The trace directory is
+  set to mode 700 even when it already existed (one warning if that fails).
+
+### Changed
+
+- Runtime dependency `typebox` 1.4.3 to 1.4.7. Dev tooling bumps: vitest and
+  `@vitest/coverage-v8` 5.1.2, oxlint 1.95.0, oxfmt 0.80.0, `@types/node` 26.6.11 (!112).
+
+### Fixed
+
+- Tests and tooling (not in the package): compat check G1 reads the metric families the plugin
+  declares and the ones `docs/metrics.md` documents instead of a fixed count of 10, A1 and B1
+  accept an audience already released at `agent_end`, the throwaway proof Gateway denies
+  `group:automation`, the CI dev-host job polls the scrape instead of one fixed sleep, and the
+  compat nightly reports unexpected cells, pending results and script drift and retries its
+  results copy with `scripts/results-put.sh` (!116 to !123).
+
 ## 0.11.1 (2026-12-01)
 
 ### Changed

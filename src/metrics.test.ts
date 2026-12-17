@@ -303,6 +303,7 @@ describe("recall skip and injection metrics", () => {
       "followup",
       "cache_hit",
       "breaker_open",
+      "non_user",
     ]);
   });
 

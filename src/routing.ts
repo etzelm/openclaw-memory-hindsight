@@ -151,3 +151,32 @@ export function isMaintenanceTurn(params: { trigger?: string; sessionKey?: strin
     Boolean(params.sessionKey && ACTIVE_MEMORY_RECALL_SESSION_RE.test(params.sessionKey.trim()))
   );
 }
+
+// Inter-session inputs that open a session with its brief: a spawned child's first task, or the
+// opening message of a session another session created. These still recall.
+const OPENING_BRIEF_SOURCE_TOOLS = new Set(["sessions_spawn", "sessions_create"]);
+
+/**
+ * True when the host marks this turn's input as not typed by a person (recallSkipNonUserTurns).
+ * Reads the host's typed fields only, never the prompt text: a cron or heartbeat trigger, or
+ * `inputProvenance.kind` "internal_system" (cron payloads, exec wakes, goal resumes) or
+ * "inter_session" (subagent completion relays, sessions_send). An inter-session opening brief
+ * (sourceTool sessions_spawn or sessions_create) is kept, and so is a turn without provenance,
+ * which is how a plain subagent's first task and many human turns arrive.
+ */
+export function isNonUserTurn(params: {
+  trigger?: string;
+  inputProvenance?: { kind?: string; sourceTool?: string };
+}): boolean {
+  if (params.trigger === "cron" || params.trigger === "heartbeat") {
+    return true;
+  }
+  const provenance = params.inputProvenance;
+  if (provenance?.kind === "internal_system") {
+    return true;
+  }
+  return (
+    provenance?.kind === "inter_session" &&
+    !OPENING_BRIEF_SOURCE_TOOLS.has(provenance.sourceTool ?? "")
+  );
+}

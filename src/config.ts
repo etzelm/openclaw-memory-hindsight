@@ -24,6 +24,9 @@ export function readPluginConfigEntry(
 export const RECALL_BUDGETS = ["low", "mid", "high"] as const;
 export const RECALL_TYPES = ["world", "experience", "observation"] as const;
 export const MEMORY_MODES = ["hybrid", "context", "tools"] as const;
+/** off: nothing traced; record: per-turn JSONL of injected unit ids; visible: record plus short ids. */
+export const RECALL_TRACE_MODES = ["off", "record", "visible"] as const;
+export type RecallTraceMode = (typeof RECALL_TRACE_MODES)[number];
 
 export type RecallBudget = (typeof RECALL_BUDGETS)[number];
 export type RecallType = (typeof RECALL_TYPES)[number];
@@ -110,6 +113,10 @@ export type HindsightConfig = {
   recallStaleOnTimeout: number;
   /** Send `include: {entities: null}` (default): no entity observations, which the plugin never reads. */
   recallSkipEntities: boolean;
+  /** Skip auto-recall on turns the host marks as not typed by a person. Off by default. */
+  recallSkipNonUserTurns: boolean;
+  /** Trace injected memories by unit id (recall-trace.ts). Off by default. */
+  recallTrace: RecallTraceMode;
   /** Normalized agent id -> auto-recall keys that replace the global ones on that agent's turns. */
   agents: Readonly<Record<string, AgentOverrides>>;
 };
@@ -212,6 +219,8 @@ export const CONFIG_KEYS = [
   "recallEarlyStart",
   "recallStaleOnTimeout",
   "recallSkipEntities",
+  "recallSkipNonUserTurns",
+  "recallTrace",
 ] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -882,6 +891,8 @@ export const hindsightConfigSchema = {
         MAX_RECALL_STALE_MS,
       ),
       recallSkipEntities: readBool(value, "recallSkipEntities", true),
+      recallSkipNonUserTurns: readBool(value, "recallSkipNonUserTurns", false),
+      recallTrace: readEnum(value, "recallTrace", RECALL_TRACE_MODES, "off"),
       ...(recallTagGroups ? { recallTagGroups } : {}),
       ...(recallHistoryPattern ? { recallHistoryPattern } : {}),
       ...(recallTopK === undefined ? {} : { recallTopK }),

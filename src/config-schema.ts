@@ -25,6 +25,7 @@ import {
   MIN_RECALL_TIMEOUT_MS,
   RECALL_BUDGETS,
   RECALL_TIMEOUT_MS,
+  RECALL_TRACE_MODES,
   RECALL_TYPES,
 } from "./config.js";
 import { RECALL_QUERY_SHAPING_MODES } from "./query-shaping.js";
@@ -268,6 +269,19 @@ const properties = {
     default: true,
     description:
       "Send include.entities = null on auto-recall, so Hindsight does not build entity observations the plugin never reads. On by default since a recall A/B on 139 queries returned the same results in the same order either way; set false to send no include",
+  },
+  recallSkipNonUserTurns: {
+    type: "boolean",
+    default: false,
+    description:
+      "Skip auto-recall on turns the host marks as not typed by a person, counted as recall_skipped_total reason non_user. Reads the host's typed fields, not the prompt text: trigger cron or heartbeat, or inputProvenance.kind internal_system (cron payloads, exec wakes) or inter_session (subagent completion relays, sessions_send). A spawned session's opening brief (inter_session from sessions_spawn or sessions_create) and a turn without provenance still recall. The hindsight_* tools stay available. Off by default",
+  },
+  recallTrace: {
+    type: "string",
+    enum: [...RECALL_TRACE_MODES],
+    default: "off",
+    description:
+      "Trace each auto-recall injection to Hindsight memory units. off: nothing is written and the block is unchanged. record: append one JSON line per injected block to <state dir>/hindsight-native/recall-trace.jsonl (session key, run id, agent id, block time and hash, bank, source, and per memory its rank, unit id, type and score; never memory text), rotated at 8 MiB to one .1 file. visible: record, and also show the first 8 characters of each unit id in the block as [id:...]",
   },
   slotMode: {
     type: "string",
@@ -515,6 +529,16 @@ export const CONFIG_UI_HINTS = {
   recallSkipEntities: {
     label: "Skip Entity Observations",
     help: "On by default: ask Hindsight not to build entity observations on auto-recall; false sends no include",
+    advanced: true,
+  },
+  recallSkipNonUserTurns: {
+    label: "Skip Recall On Non-User Turns",
+    help: "Skip auto-recall on cron, heartbeat, relay and other host-generated turns; a spawned session's first task still recalls",
+    advanced: true,
+  },
+  recallTrace: {
+    label: "Recall Trace",
+    help: "off; record: a per-turn JSONL of injected memory unit ids in the plugin state dir, no memory text; visible: record plus a short [id:...] per memory in the block",
     advanced: true,
   },
   slotMode: {

@@ -14,6 +14,17 @@ selection included: the bank follows the memory audience) are refused at load.
 "agents": { "main": { "recallTimeoutMs": 2000, "recallTopK": 5 }, "wb-review": { "autoRecall": false } }
 ```
 
+Non-user turns: `recallSkipNonUserTurns: true` skips auto-recall on turns the host marks as not
+typed by a person, counted as `recall_skipped_total{reason="non_user"}`. The plugin reads the
+host's typed fields, never the prompt text: `ctx.trigger` `cron` or `heartbeat`, or
+`ctx.inputProvenance.kind` `internal_system` (cron payloads, exec wakes, goal resumes) or
+`inter_session` (subagent completion relays, `sessions_send`). Two cases still recall: a spawned
+session's opening brief (`inter_session` with `sourceTool` `sessions_spawn` or `sessions_create`)
+and any turn without provenance, which is how a plain subagent's first task arrives. A host that
+does not set `inputProvenance` on a path makes those turns recall as before. The `hindsight_*`
+tools stay available on skipped turns. With `recallEarlyStart`, an early request for a turn that
+is then skipped is dropped unused.
+
 Latency levers: `recallSkipEntities` (on by default) sends `include: {entities: null}` on
 auto-recall, so Hindsight skips the entity observations the plugin never reads (smaller responses,
 same results in our A/B); `recallSkipEntities: false` sends the 0.8.0 request. The other two are
@@ -135,6 +146,71 @@ agents are active, the breaker does not open on a hang; each of their turns stil
 their own shorter timeout. The global value is read when the request is sent. When such an agent
 carries the probe after a cool-down and it times out under the agent's timeout, the plugin frees
 the probe slot without a new cool-down, so the next turn probes again.
+
+## Recall trace
+
+`recallTrace` ties each injected `<hindsight_memories>` block to the Hindsight memory units in it,
+so a wrong memory found in a transcript can be fixed with `openclaw hindsight memory` and a used-rate
+review can count units instead of hashing text.
+
+- `off` (default): the block is byte-identical to the one without the key and nothing is written.
+- `record`: the block is unchanged. Each injected block (fresh, cached, early, follow-up or stale)
+  appends one JSON line to `<state dir>/hindsight-native/recall-trace.jsonl`, next to the retain
+  queue (mode 600 in a mode 700 directory). Before an append would take the file past 8 MiB it is
+  renamed to `recall-trace.jsonl.1`, replacing the previous one, so the trace holds at most 16 MiB.
+  A line is about 120 bytes plus about 100 per memory, so 8 MiB is several weeks at a few thousand
+  injections a week.
+- `visible`: `record`, and each memory line in the block also ends with ` [id:<first 8 characters
+  of the unit id>]`, about 14 characters per memory. Memory text can itself contain something
+  that looks like `[id:...]`, so trust the trace file, not the block, for which unit was injected.
+
+A line, never memory text (the block is hashed, not stored):
+
+```json
+{
+  "v": 1,
+  "at": "2026-12-10T12:00:00.000Z",
+  "sessionKey": "agent:main:main",
+  "runId": "r1",
+  "agentId": "main",
+  "bank": "main",
+  "source": "fresh",
+  "blockSha256": "<hex>",
+  "droppedIds": 0,
+  "memories": [
+    { "rank": 1, "id": "a0dd2fae-8723-44a1-9036-4df1c0e75424", "type": "world", "score": 0.91 }
+  ]
+}
+```
+
+- `at` is the block's own `Current time - ...` line, so a transcript finds its record by session key
+  and that time. `blockSha256` is the SHA-256 of the whole block, `<hindsight_memories>` through
+  `</hindsight_memories>`, as injected; it confirms the match.
+- `rank` is the position in the block (1 is first; Hindsight ranks best first, after `recallTopK`).
+  `score` is Hindsight's final score, `null` when the answer has none. `runId` and `agentId` are
+  `null` when the host gives none. `source` is `fresh`, `cached`, `early`, `followup-expanded` or
+  `stale`.
+- Server values are checked before they are written. `type` is `world`, `experience` or
+  `observation`, `other` for any other string, `null` when absent. `id` is written only when it
+  is at most 64 letters, digits, `-`, `_` or `:`; otherwise it is `null` and counted in
+  `droppedIds`, and `visible` shows no `[id:...]` for that memory.
+- The directory is set to mode 700 before the first write, also when it already existed; if
+  that fails the plugin logs one warning and still writes.
+- Session keys and bank ids are written as they are, like the host's own session store. Writes run
+  after the block is built and never delay or fail the turn; a failing write logs one warning until
+  a write succeeds. The record needs the state dir the host passes to plugin services; without it
+  the plugin warns once and only injects. The file is not locked: one Gateway process per state
+  dir, as for the retain queue. The key applies live.
+
+Why, and how to undo each choice (decided 2026-12-10 for the card that added the key):
+
+| Choice                                            | Evidence                                                                                                                                                                                                                                                                                                                                     | Reverse                                                      |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Hidden record by default, ids in the block opt-in | The host's `before_prompt_build` result has no metadata field (only prompt text fields), so only prompt text reaches a claude-cli transcript. The agent cannot use an id: `hindsight_recall` and `hindsight_reflect` take queries. A visible id costs about 14 characters per memory (2.6% of a 545-character average memory) on every turn. | Set `off`, or `visible` to put ids in transcripts too        |
+| JSONL in the state dir, not a log line            | Gateway log lines carry no session key, need debug level and follow the host's log rotation. A file next to the retain queue keeps the queue's permissions and needs no log parsing.                                                                                                                                                         | Set `off` and delete the file                                |
+| Keyed by session key and block time               | The `Current time` line and the host's runtime line (with the session key) appear verbatim in every injected claude-cli attachment of a 40-turn audit sample; the transcript has no run id.                                                                                                                                                  | `blockSha256` alone also matches when the block is unchanged |
+| 8-character short id                              | Unit ids are UUIDs; the first group (32 bits) does not collide within one block of at most 50, and the record holds the full id.                                                                                                                                                                                                             | A longer prefix is one constant (`SHORT_ID_CHARS`)           |
+| No new metric                                     | `recall_injected_memories` already counts injected memories; a per-unit label would break the host's 128 label-set cap.                                                                                                                                                                                                                      | None needed                                                  |
 
 ## Knowledge-base read tools
 

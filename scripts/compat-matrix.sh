@@ -30,7 +30,8 @@
 #                             as its own column "<runtime> sidecar"
 #   --plugin SPEC             passed to live-proof.sh (default: this checkout)
 #   --results-dest DEST       copy the run dir here with $RESULTS_PUT (default cp -R), then
-#                             delete the local copy
+#                             delete the local copy. RESULTS_PUT runs through
+#                             scripts/results-put.sh: logged, 3 tries 60 s apart, final rc shown
 #   --render DIR              only rebuild MATRIX.md and matrix.json from DIR/cells/*/results.json
 #   --self-test               check the cell classifier against fixtures and exit
 #   Other options (--token-file, --token-env-file, --token-key, --anthropic-env-file,
@@ -397,7 +398,7 @@ cleanup() {
   [ -f "$RUN/MATRIX.md" ] || echo "note: no MATRIX.md (the run stopped early); cell logs and results are kept"
   if [ -n "$RESULTS_DEST" ]; then
     local ok=1
-    if [ -n "${RESULTS_PUT:-}" ]; then $RESULTS_PUT "$RUN" "$RESULTS_DEST/" >/dev/null 2>&1 || ok=0
+    if [ -n "${RESULTS_PUT:-}" ]; then "$SCRIPT_DIR/results-put.sh" "$RUN" "$RESULTS_DEST/" || ok=0
     else { mkdir -p "$RESULTS_DEST" && cp -R "$RUN" "$RESULTS_DEST/"; } || ok=0; fi
     if [ "$ok" = 1 ]; then rm -rf "$RUN"; echo "matrix: $RESULTS_DEST/$(basename "$RUN")"
     else echo "matrix: $RUN (copy to $RESULTS_DEST failed; copy it and delete it)"; fi

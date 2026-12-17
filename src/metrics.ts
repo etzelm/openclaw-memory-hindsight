@@ -42,7 +42,8 @@ export type DropReason = (typeof DROP_REASONS)[number];
 /**
  * Why an eligible auto-recall turn sent no Hindsight request: a session filter (excluded provider,
  * operational session, ignore pattern, incognito), no memory audience, no usable query, the
- * follow-up rule, a cache hit (memories injected from the cache) or the circuit breaker.
+ * follow-up rule, a cache hit (memories injected from the cache), the circuit breaker or a turn
+ * the host marks as not typed by a person (recallSkipNonUserTurns).
  */
 export const RECALL_SKIP_REASONS = [
   "filter",
@@ -51,6 +52,7 @@ export const RECALL_SKIP_REASONS = [
   "followup",
   "cache_hit",
   "breaker_open",
+  "non_user",
 ] as const;
 export type RecallSkipReason = (typeof RECALL_SKIP_REASONS)[number];
 

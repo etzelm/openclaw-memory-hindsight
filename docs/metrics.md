@@ -72,7 +72,8 @@ Gateway restarts (or, on the scrape path, when the exporter stops). Alert triage
 - Skips count eligible auto-recall turns that sent no request, by `reason`: `filter` (excluded
   provider, operational session, ignore pattern, incognito), `no_audience`, `empty_query` (no
   usable text after boilerplate stripping), `followup` (the follow-up rule), `cache_hit` (memories
-  injected from the cache) and `breaker_open` (the recall circuit breaker). Recall turned off and
+  injected from the cache), `breaker_open` (the recall circuit breaker) and `non_user` (a turn the
+  host marks as not typed by a person, with `recallSkipNonUserTurns`). Recall turned off and
   host maintenance turns are not counted.
 - `recall_injected_memories` and `recall_injected_chars` observe each injected block, fresh or
   from the cache: how many memories and how many characters reached the prompt. Buckets: 1, 2,

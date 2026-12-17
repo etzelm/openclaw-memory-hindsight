@@ -58,7 +58,14 @@ import {
   type RecallErrorClass,
   recallErrorClass,
 } from "./recall-breaker.js";
-import { isMaintenanceTurn, ownerBankId, routeAudience, sessionUsesMemory } from "./routing.js";
+import { createRecallTraceWriter, recallTracePath, recallTraceRecord } from "./recall-trace.js";
+import {
+  isMaintenanceTurn,
+  isNonUserTurn,
+  ownerBankId,
+  routeAudience,
+  sessionUsesMemory,
+} from "./routing.js";
 import { type MemoryPluginCapability, resolveLearnRegistrar } from "./sdk-types.js";
 import { createHindsightService } from "./service.js";
 import {
@@ -260,6 +267,26 @@ export default definePluginEntry({
 
     // Last auto-recall per session (never shared across sessions; the bank is checked on read).
     const recallCache = new Map<string, RecallCacheEntry>();
+    // recallTrace: the state dir the service started with, and one writer for its trace file.
+    let traceStateDir: string | undefined;
+    let traceWriter: ReturnType<typeof createRecallTraceWriter> | undefined;
+    let traceNoStateDirWarned = false;
+    const traceInjection = (params: Parameters<typeof recallTraceRecord>[0]) => {
+      if (!traceStateDir) {
+        if (!traceNoStateDirWarned) {
+          traceNoStateDirWarned = true;
+          api.logger.warn?.(
+            "memory-hindsight: recallTrace needs the host state dir; injections are not traced",
+          );
+        }
+        return;
+      }
+      traceWriter ??= createRecallTraceWriter({
+        filePath: recallTracePath(traceStateDir),
+        logger: api.logger,
+      });
+      void traceWriter.append(recallTraceRecord(params));
+    };
 
     // Auto-recall is awaited on the reply path. When Hindsight is slow or down, the breaker turns
     // a timeout on every turn into a skip without a request, then probes once per cool-down.
@@ -745,6 +772,11 @@ export default definePluginEntry({
         metrics.recordRecallSkip(ctx.agentId, "filter");
         return undefined;
       }
+      if (config.recallSkipNonUserTurns && isNonUserTurn(ctx)) {
+        metrics.recordRecallSkip(ctx.agentId, "non_user");
+        api.logger.debug?.("memory-hindsight: auto-recall skipped: not a user turn");
+        return undefined;
+      }
       const route = routeAudience(ctx.agentId, ctx.memoryAudience, config.agentBankMap);
       if (!route.ok) {
         metrics.recordRecallSkip(ctx.agentId, "no_audience");
@@ -795,13 +827,28 @@ export default definePluginEntry({
           );
         }
         api.logger.debug?.("memory-hindsight: auto-recall source=stale");
-        return inject(stale.results);
+        return inject(stale.results, "stale");
       };
-      const inject = (results: RecallResults) => {
+      const inject = (results: RecallResults, source: RecallSource | "stale") => {
         // Hindsight returns results best first, so the cap keeps the top of the ranking.
         const injected = config.recallTopK ? results.slice(0, config.recallTopK) : results;
         api.logger.info?.(`memory-hindsight: injecting ${injected.length} memories`);
-        const prependContext = buildRecallContext(injected, config.recallPromptPreamble);
+        const now = new Date();
+        const prependContext = buildRecallContext(injected, config.recallPromptPreamble, now, {
+          showIds: config.recallTrace === "visible",
+        });
+        if (config.recallTrace !== "off") {
+          traceInjection({
+            at: now,
+            sessionKey,
+            runId: ctx.runId,
+            agentId: ctx.agentId,
+            bankId: route.bankId,
+            source,
+            block: prependContext,
+            results: injected,
+          });
+        }
         metrics.recordInjection(ctx.agentId, route.bankId, injected.length, prependContext.length);
         // Before the user message, outside the system prompt, so the cached prefix stays stable.
         return { prependContext };
@@ -935,7 +982,7 @@ export default definePluginEntry({
         if (results.length === 0) {
           return undefined;
         }
-        return inject(results);
+        return inject(results, source);
       } catch (error) {
         if (isBankNotFound(error)) {
           // Nothing was retained to this bank yet: no memories, not a failure.
@@ -1130,6 +1177,10 @@ export default definePluginEntry({
       start: (ctx?: { stateDir?: string }) => {
         service.start();
         service.startRetainQueue(ctx?.stateDir);
+        if (traceStateDir !== ctx?.stateDir) {
+          traceStateDir = ctx?.stateDir;
+          traceWriter = undefined;
+        }
         try {
           // Heartbeat: the owner bank of the default agent always has a depth series (0 when idle).
           metrics.seedQueueDepth(directiveBank(undefined));

@@ -177,6 +177,8 @@ Older hosts reject `memoryBackend`; without it nothing changes. Setup guides and
 | `recallEarlyStart`                | `false`              | Experimental: start recall at message arrival, await it at prompt build (see below); needs a restart   |
 | `recallStaleOnTimeout`            | `0` (off)            | On a recall timeout, inject the session's last block from the same bank if younger (ms)                |
 | `recallSkipEntities`              | `true`               | Send `include.entities: null`: no entity observations, which the plugin never reads                    |
+| `recallSkipNonUserTurns`          | `false`              | Skip auto-recall on cron, heartbeat and relay turns; a spawned session's first task still recalls      |
+| `recallTrace`                     | `off`                | `record`: per-turn JSONL of injected unit ids, no text; `visible`: also `[id:...]` in the block        |
 | `knowledgeReadTools`              | `false`              | Offer the read-only knowledge-base tools (see below); turning it on needs a gateway restart            |
 | `memoryPromptSection`             | `false`              | Add a static memory section (under 80 words) to the system prompt; needs a gateway restart             |
 | `promptDirectives`                | `false`              | List the owner bank's active global directives in the system prompt (see below); needs a restart       |

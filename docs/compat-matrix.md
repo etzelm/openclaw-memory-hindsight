@@ -101,6 +101,8 @@ run inside the proof turns, outside this isolation.
 | H1    | host resolved and `openclaw --version` runs                                                                                                  |
 | H2    | plugin installed, `hindsight-native` in `plugins.slots.memory`                                                                               |
 | H3    | gateway up, `memory.status` comes from the plugin                                                                                            |
+| G1    | metrics route: 200 with every family in `docs/metrics.md` and the plugin's `METRIC_FAMILIES`, 401/403 without auth                           |
+| G2    | metrics change after turns: `recall_total` and `retain_total` grow                                                                           |
 | S1    | probe: operator read through the host memory provider reaches the owner bank                                                                 |
 | S2    | probe: an audience object the host did not mint is rejected with no Hindsight I/O                                                            |
 | R1    | owner turns exit 0 on the requested runtime (provider from the turn report)                                                                  |
@@ -110,6 +112,17 @@ run inside the proof turns, outside this isolation.
 | C1-C2 | an `agent_end` context kept past the run: the guard throws "released" and the provider refuses it                                            |
 | X1-X2 | banks deleted, scratch state and the `claude-cli` project dir removed                                                                        |
 
+G1 passes when the route answers 200 with auth and 401 or 403 without, and carries every family
+listed in this checkout's [metrics.md](metrics.md) and every family in the plugin's
+`METRIC_FAMILIES` (`scripts/metric-families.sh check`). The plugin's list comes from the packed
+`dist/metrics.js`, or from this checkout's `src/metrics.ts` for an install spec that is not a
+tarball; the observed column says which (`source=dist` or `source=src`). A family on the route
+that neither list names fails G1 (`undeclared=`). A family the plugin declares but the docs do not
+list is only reported (`undocumented=`). This assumes the harness and the plugin come from the
+same ref, as in the nightly, which packs the checkout it runs from.
+`scripts/metric-families.test.sh` also checks that the docs table and `src/metrics.ts` name the
+same families.
+
 The probe is a throwaway plugin written into the scratch dir. It records each hook's audience,
 traces Hindsight requests by bank and calls `getActiveMemoryProvider` from
 `openclaw/plugin-sdk/memory-host-search` the way bundled consumers do.
@@ -117,7 +130,18 @@ traces Hindsight requests by bank and calls `getActiveMemoryProvider` from
 Output: `results.json` (schema 1: host, plugin, runtime, model, checks, summary, verdict),
 `table.txt`, redacted gateway and turn logs, and the documents found in the proof banks.
 `--results-dest` copies the results dir there (`RESULTS_PUT` sets the copy command, default
-`cp -R`). Exit codes: 0 no check failed, 1 a check failed, 2 usage or preflight, 3 setup.
+`cp -R`). `compat-matrix.sh --results-dest` does the same. Exit codes: 0 no check failed, 1 a
+check failed, 2 usage or preflight, 3 setup.
+
+`RESULTS_PUT` runs through `scripts/results-put.sh`. It is run as one word when it names an
+executable file, so a path with spaces works; otherwise it is split on spaces into a command
+and its arguments, and a first word that is not a command fails at once with a message (exit
+2). It gets `RESULTS_PUT_TRIES` tries (default 3), `RESULTS_PUT_WAIT` seconds apart (default
+60), and a try still running after `RESULTS_PUT_TIMEOUT` seconds (default 1800) is stopped
+with its child processes (rc 124). Its output goes to the log; masked there are `$HOME` (as
+`~`), other `/Users/<name>` and `/home/<name>` paths, the host name, `Bearer <token>` and IPv4
+addresses other than 127.x, and nothing else. The last line is
+`results-put: rc=N after T of TRIES tries`.
 
 ## Matrix
 
@@ -302,11 +326,44 @@ write `WORK_ROOT` writes it with exit code 4 before it reaches the lock:
 | `hs_compat_nightly_last_run_timestamp_seconds`     | last matrix that ran to the end (exit 0, 1 or 3)          |
 | `hs_compat_nightly_last_success_timestamp_seconds` | last matrix with every cell as expected (exit 0)          |
 | `hs_compat_nightly_last_exit_code`                 | exit code of the last start (4: `WORK_ROOT` not writable) |
+| `hs_compat_nightly_unexpected_cells`               | unexpected cells in the last matrix that printed a count  |
+| `hs_compat_nightly_results_pending`                | nightly run dirs left in `WORK_ROOT` uncopied, at exit    |
+| `hs_compat_nightly_script_outdated`                | 1: the installed script is older than the fetched ref's   |
+| `hs_compat_nightly_script_info{sha256}`            | always 1; `sha256` of the installed script                |
 
 Alert on `time() - hs_compat_nightly_last_run_timestamp_seconds > 30 * 3600` (a missed
-nightly, including a job that never starts) and on `hs_compat_nightly_last_exit_code >= 2`
-(it could not run). An unexpected cell (exit 1) is in the latest `MATRIX.md` in the results
-dir. To remove it:
+nightly, including a job that never starts), on `hs_compat_nightly_last_exit_code >= 2` (it
+could not run), on `hs_compat_nightly_unexpected_cells > 0` (a red night; the cells are in the
+latest `MATRIX.md` in the results dir), on `hs_compat_nightly_results_pending > 0` (a results
+copy that is not done), on `hs_compat_nightly_script_outdated == 1`, and on a
+`hs_compat_nightly_script_info` whose `sha256` is not the one your install procedure pins (both:
+the installed copy needs the install steps again). The unexpected cell count carries over a
+start that did not run the matrix, and is absent until a matrix prints one.
+
+When the matrix prints that its results copy failed (`matrix: DIR (copy to DEST failed; ...)`),
+the nightly puts a `.hs-compat-nightly-leftover` file in that run dir. Every later start that
+holds the lock copies each marked `WORK_ROOT/hs-compat-<date>` dir, with or without
+`MATRIX.md`, to `HS_COMPAT_RESULTS` with `RESULTS_PUT` (one try, stopped after
+`RESULTS_PUT_TIMEOUT` seconds), logs the copy output with the masking above, and deletes the
+dir only after the copy returns 0. Run dirs of manual `compat-matrix.sh` runs carry no marker
+and are left alone. `hs_compat_nightly_results_pending` is the number of marked dirs still in
+`WORK_ROOT` when the start ends, including this start's own run if its copy failed. A start
+that does not reach the lock carries the last value over.
+
+The nightly runs the installed copy of `compat-nightly.sh`, so copy it again after an update
+(the install steps above). Two metrics show an installed copy that was not updated:
+
+- `hs_compat_nightly_script_outdated` compares git blob ids: 1 when the installed file is a
+  version of `scripts/compat-nightly.sh` in the history of the fetched ref other than the
+  current one, 0 when it is the ref's copy or is not in that history. With
+  `HS_COMPAT_REF=latest-release` a copy installed from develop is newer than the release and
+  reads 0. The history fetch uses `--filter=blob:none`; a start that could not fetch carries
+  the last value over.
+- `hs_compat_nightly_script_info{sha256="..."}` names the installed file's sha256 on every
+  start that writes the status file. Pin the sum you installed in the alert, so a copy that was
+  not reinstalled, an older develop copy or a local edit all show up.
+
+To remove the nightly:
 
 ```sh
 launchctl bootout "gui/$(id -u)/com.etzelm.hs-compat-nightly"   # or user/$(id -u)

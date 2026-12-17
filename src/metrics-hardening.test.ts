@@ -66,6 +66,7 @@ function zeroLines(agent: string, bank: string): string[] {
     "followup",
     "cache_hit",
     "breaker_open",
+    "non_user",
   ]) {
     lines.push(`openclaw_hindsight_recall_skipped_total{agent="${agent}",reason="${reason}"} 0`);
   }
@@ -183,6 +184,7 @@ describe("label-set bound fails loudly", () => {
         "followup",
         "cache_hit",
         "breaker_open",
+        "non_user",
       ] as const) {
         metrics.recordRecallSkip(`agent${i}`, reason);
       }
@@ -201,7 +203,8 @@ describe("label-set bound fails loudly", () => {
     }
     const over = [...byFamily].filter(([, labelSets]) => labelSets.size > 128);
     expect(over.map(([family]) => family)).toEqual([]);
-    expect(byFamily.get("recall_skipped_total")?.size).toBe(126);
+    // 120 agent label sets plus "other" for each of the 7 skip reasons.
+    expect(byFamily.get("recall_skipped_total")?.size).toBe(127);
   });
 
   it("warns once per family on the route at 200 and counts folded samples", () => {

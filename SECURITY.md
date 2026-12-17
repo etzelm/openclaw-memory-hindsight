@@ -22,7 +22,7 @@ Please include:
 
 | Version                       | Supported                                                                                                      |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Latest release (0.11.1 today) | Yes                                                                                                            |
+| Latest release (0.12.0 today) | Yes                                                                                                            |
 | Older releases                | No. Upgrade to the latest release.                                                                             |
 | 0.1.1                         | No. Deprecated on npm: sends the bearer token and conversation text over plain http to remote hosts (CWE-319). |
 | 0.1.0, 0.0.0-stage            | No. 0.1.0 was never published; 0.0.0-stage is an empty placeholder on npm with no code.                        |
@@ -55,6 +55,12 @@ Out of scope here, please report upstream instead:
 - the Hindsight server and API: <https://github.com/vectorize-io/hindsight>;
 - OpenClaw itself (Gateway, plugin host, memory audience minting): see the
   [OpenClaw security policy](https://github.com/openclaw/openclaw/security/policy).
+
+With `recallTrace` set to `record` or `visible`, the plugin writes
+`<state dir>/hindsight-native/recall-trace.jsonl` and its rotated `.1` file. They hold session keys,
+run ids, agent ids, banks, memory unit ids, scores and a SHA-256 of each injected block, never
+memory text (docs/configuration.md, "Recall trace"). Memory text in that file, or a trace file that
+other local users can read, is in scope.
 
 Running with `allowInsecureHttp: true` sends the token and conversation text unencrypted by
 design. That is documented in the README and is not a vulnerability.

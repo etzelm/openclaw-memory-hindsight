@@ -264,13 +264,38 @@ function formatOccurred(start?: string | null, end?: string | null): string {
   return "";
 }
 
-export function formatMemories(results: readonly HindsightRecallResult[]): string {
+/** Characters of a unit id shown with `recallTrace: visible` (a UUID's first group). */
+export const SHORT_ID_CHARS = 8;
+
+/** A unit id the plugin passes on: at most 64 letters, digits, `-`, `_` or `:`. */
+const SAFE_UNIT_ID_RE = /^[A-Za-z0-9_:-]{1,64}$/;
+
+/** The server-supplied unit id when it is safe to write (SAFE_UNIT_ID_RE), else undefined. */
+export function safeUnitId(id: unknown): string | undefined {
+  return typeof id === "string" && SAFE_UNIT_ID_RE.test(id) ? id : undefined;
+}
+
+/**
+ * The first SHORT_ID_CHARS letters and digits of a safe unit id, or "" when the id is not safe
+ * (safeUnitId) or has no letters or digits.
+ */
+export function shortUnitId(id: unknown): string {
+  const safe = safeUnitId(id);
+  return safe ? safe.replace(/[^0-9A-Za-z]/g, "").slice(0, SHORT_ID_CHARS) : "";
+}
+
+export function formatMemories(
+  results: readonly HindsightRecallResult[],
+  options: { showIds?: boolean } = {},
+): string {
   return results
     .map((r) => {
       const type = r.type ? ` [${r.type}]` : "";
       const date = r.mentioned_at ? ` (${r.mentioned_at})` : "";
       const doc = r.document_id ? ` [doc:${r.document_id}]` : "";
-      return `- ${r.text}${type}${date}${formatOccurred(r.occurred_start, r.occurred_end)}${doc}`;
+      const short = options.showIds ? shortUnitId(r.id) : "";
+      const id = short ? ` [id:${short}]` : "";
+      return `- ${r.text}${type}${date}${formatOccurred(r.occurred_start, r.occurred_end)}${doc}${id}`;
     })
     .join("\n\n");
 }
@@ -577,8 +602,9 @@ export function buildRecallContext(
   results: readonly HindsightRecallResult[],
   preamble: string,
   now: Date = new Date(),
+  options: { showIds?: boolean } = {},
 ): string {
-  return `<${MEMORIES_TAG}>\n${preamble}\nCurrent time - ${now.toISOString()}\n\n${neutralizeMemoryTags(formatMemories(results))}\n</${MEMORIES_TAG}>`;
+  return `<${MEMORIES_TAG}>\n${preamble}\nCurrent time - ${now.toISOString()}\n\n${neutralizeMemoryTags(formatMemories(results, options))}\n</${MEMORIES_TAG}>`;
 }
 
 function fingerprint(message: unknown): string {

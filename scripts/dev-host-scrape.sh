@@ -35,7 +35,7 @@ PREBUILT=""
 SHA256=""
 PORT=19461
 OUT="$REPO/dev-host-out"
-WAIT_S=${DEV_HOST_WAIT_S:-45}
+WAIT_S=${DEV_HOST_WAIT_S:-240}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -167,13 +167,25 @@ if [ "$up" -ne 1 ]; then
   die "gateway did not start on port $PORT"
 fi
 # The exporter and the plugin service start after the health route; the depth timer runs every 15 s
-# and the seeded replay can take up to the 30 s retain timeout to be deferred.
-sleep "$WAIT_S"
-
+# and the seeded replay can take up to the 30 s retain timeout to be deferred. On a busy runner the
+# startup alone took 68 s and 115 s (2026-12-10, main-thread stalls up to 21 s), so a fixed sleep
+# scraped too early. Poll until the series the checks need are there, for up to WAIT_S seconds.
+P=openclaw_plugin_hindsight_native_
 scrape() {
-  curl -s -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT$1"
+  curl -s -m 30 -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT$1"
 }
-scrape /api/diagnostics/prometheus >"$OUT/scrape.txt"
+ready() {
+  grep -Eq "^${P}retain_queue_depth\\{bank=\"main\"\\} 0$" "$OUT/scrape.txt" \
+    && grep -Eq "^${P}retain_queue_replays_total\\{bank=\"dev-host-replay\",outcome=\"deferred\"\\} [1-9]" "$OUT/scrape.txt"
+}
+deadline=$(($(date +%s) + WAIT_S))
+while :; do
+  scrape /api/diagnostics/prometheus >"$OUT/scrape.txt"
+  ready && break
+  [ "$(date +%s)" -ge "$deadline" ] && break
+  sleep 5
+done
+echo "dev-host: scraped $(($(date +%s) - deadline + WAIT_S)) s after the health route answered"
 scrape /plugins/hindsight-native/metrics >"$OUT/route.txt"
 redact <"$STATE/gateway.log" >"$OUT/gateway.log"
 grep -E '^openclaw_plugin_hindsight_native_|^# (HELP|TYPE) openclaw_plugin_hindsight_native_' \
@@ -183,7 +195,6 @@ fail=0
 check() { # check NAME FILE REGEX
   if grep -Eq "$3" "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi
 }
-P=openclaw_plugin_hindsight_native_
 check "scrape HTTP 200" "$OUT/scrape.txt" '^HTTP 200$'
 check "TYPE retain_queue_depth gauge" "$OUT/scrape.txt" "^# TYPE ${P}retain_queue_depth gauge$"
 check "TYPE retain_queue_replays_total counter" "$OUT/scrape.txt" \
