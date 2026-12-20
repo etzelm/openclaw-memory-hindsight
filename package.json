@@ -45,7 +45,7 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "typebox": "1.4.7"
+    "typebox": "1.4.9"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
